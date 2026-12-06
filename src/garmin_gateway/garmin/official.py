@@ -9,7 +9,14 @@ from typing import Any
 
 import httpx
 
-from ..config import GARMIN_BASE_URL, GARMIN_PERSONAL_API_KEY, HTTP_TIMEOUT, MAX_FILE_BYTES, TOKEN_PATH
+from ..config import (
+    GARMIN_BASE_URL,
+    GARMIN_PERSONAL_API_KEY,
+    GARMIN_TOKEN_RELAY_URL,
+    HTTP_TIMEOUT,
+    MAX_FILE_BYTES,
+    TOKEN_PATH,
+)
 
 # Used when the token endpoint gives no expiry; refresh well before any plausible lifetime.
 _DEFAULT_TTL = 600
@@ -31,26 +38,47 @@ class GarminFileTooLarge(GarminError):
 class GarminClient:
     def __init__(self) -> None:
         self._http = httpx.AsyncClient(base_url=GARMIN_BASE_URL, timeout=HTTP_TIMEOUT)
+        # Apps Script answers a POST with a redirect to the script output, which must be followed.
+        self._relay_http = httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=True)
         self._token: str | None = None
         self._expires_at = 0.0
         self._lock = asyncio.Lock()
 
-    async def _fetch_token(self) -> None:
+    async def _token_response(self) -> tuple[int, str, str]:
+        """(status, body) of the token endpoint, called directly or through the relay, and a suffix for errors."""
+        if GARMIN_TOKEN_RELAY_URL:
+            try:
+                resp = await self._relay_http.post(GARMIN_TOKEN_RELAY_URL, json={"api_key": GARMIN_PERSONAL_API_KEY})
+            except httpx.HTTPError as exc:
+                raise GarminError(f"Token relay unreachable: {type(exc).__name__}") from exc
+            try:
+                answer = resp.json() if resp.status_code == 200 else None
+            except ValueError:
+                answer = None
+            status = answer.get("status") if isinstance(answer, dict) else None
+            body = answer.get("body") if isinstance(answer, dict) else None
+            if not isinstance(status, int) or isinstance(status, bool) or not isinstance(body, str):
+                raise GarminError("Token relay returned an invalid response")
+            return status, body, " via relay"
         try:
             resp = await self._http.post(TOKEN_PATH, headers={"Authorization": f"ApiKey {GARMIN_PERSONAL_API_KEY}"})
         except httpx.HTTPError as exc:
             raise GarminError(f"Garmin token endpoint unreachable: {type(exc).__name__}") from exc
-        if resp.status_code in (401, 403):
+        return resp.status_code, resp.text, ""
+
+    async def _fetch_token(self) -> None:
+        status, text, via = await self._token_response()
+        if status in (401, 403):
             raise GarminError("Garmin rejected the personal API key (invalid, revoked or expired). Generate a new one.")
-        if resp.status_code >= 400:
-            raise GarminError(f"Garmin token endpoint failed (HTTP {resp.status_code})")
+        if status >= 400:
+            raise GarminError(f"Garmin token endpoint failed (HTTP {status}){via}")
 
         token, ttl = None, _DEFAULT_TTL
         try:
-            body = resp.json()
+            body = json.loads(text)
         except ValueError:
             # Not JSON: the body is the raw token, unless it is clearly something else (e.g. an HTML page).
-            raw = resp.text.strip()
+            raw = text.strip()
             body = raw if _looks_like_token(raw) else None
         if isinstance(body, dict):
             token = body.get("access_token") or body.get("accessToken") or body.get("token")

@@ -27,11 +27,13 @@ class FakeGarmin:
         self.response = response
         self.token_response = token_response or httpx.Response(200, json={"access_token": "tok", "expires_in": 3600})
         self.paths: list[str] = []
+        self.params: list[dict[str, str]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == TOKEN_PATH:
             return self.token_response
         self.paths.append(request.url.path)
+        self.params.append(dict(request.url.params))
         return self.response
 
 
@@ -181,3 +183,121 @@ def test_mcp_key_is_401(api, garmin):
 def test_key_in_query_string_is_401(api, garmin):
     garmin(_zip_response())
     assert api.get(f"{URL}?api_key={REST_KEY}").status_code == 401
+
+
+# --- Local FIT fallback ----------------------------------------------------------------------
+
+
+def _raw_fit(name: str = "activity_power.zip") -> bytes:
+    import zipfile
+
+    with zipfile.ZipFile(FIXTURES / name) as zf:
+        member = next(i for i in zf.infolist() if i.filename.lower().endswith(".fit"))
+        return zf.read(member)
+
+
+@pytest.fixture
+def fit_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(routes, "FIT_FALLBACK_DIR", str(tmp_path))
+    return tmp_path
+
+
+def test_garmin_failure_falls_back_to_local_fit(api, garmin, fit_dir):
+    (fit_dir / f"{ACTIVITY_ID}_ACTIVITY.fit").write_bytes(_raw_fit())
+    garmin(_zip_response(), token_response=httpx.Response(500))
+    r = api.get(URL, headers=AUTH)
+    assert r.status_code == 200
+    assert r.json() == json.loads((FIXTURES / "series_expected.json").read_text())
+
+
+def test_garmin_failure_without_local_fit_is_502(api, garmin, fit_dir):
+    garmin(_zip_response(), token_response=httpx.Response(500))
+    _assert_error(api.get(URL, headers=AUTH), 502)
+
+
+def test_garmin_failure_without_fallback_dir_is_502(api, garmin, monkeypatch):
+    monkeypatch.setattr(routes, "FIT_FALLBACK_DIR", "")
+    garmin(_zip_response(), token_response=httpx.Response(500))
+    _assert_error(api.get(URL, headers=AUTH), 502)
+
+
+def test_garmin_success_ignores_local_fit(api, garmin, fit_dir):
+    (fit_dir / f"{ACTIVITY_ID}_ACTIVITY.fit").write_bytes(b"not a fit")
+    fake = garmin(_zip_response())
+    assert api.get(URL, headers=AUTH).status_code == 200
+    assert fake.paths == [FILE_PATH]
+
+
+def test_unusable_local_fit_is_422(api, garmin, fit_dir):
+    (fit_dir / f"{ACTIVITY_ID}_ACTIVITY.fit").write_bytes(b"not a fit")
+    garmin(_zip_response(), token_response=httpx.Response(500))
+    _assert_error(api.get(URL, headers=AUTH), 422)
+
+
+# --- Activities of a day ---------------------------------------------------------------------
+
+LIST_URL = "/api/v1/activities"
+LIST_PATH = "/activitylist-service/activities/search/activities"
+GARMIN_LIST = [
+    {
+        "activityId": 25263273560,
+        "activityName": "Val Plaisance - Reprise",
+        "startTimeLocal": "2026-12-02 12:11:56",
+        "startTimeGMT": "2026-12-02 01:11:56",
+        "duration": 2401.58,
+        "distance": 5226.07,
+        "activityType": {"typeKey": "trail_running", "typeId": 6},
+    },
+    {"activityId": 25263000001, "startTimeLocal": "2026-12-02 06:00:00"},
+]
+
+
+def test_activities_of_a_day(api, garmin):
+    fake = garmin(httpx.Response(200, json=GARMIN_LIST))
+    r = api.get(f"{LIST_URL}?date=2026-12-02", headers=AUTH)
+    assert r.status_code == 200
+    assert r.json() == {
+        "date": "2026-12-02",
+        "activities": [
+            {
+                "activity_id": "25263273560",
+                "name": "Val Plaisance - Reprise",
+                "start_time_local": "2026-12-02 12:11:56",
+                "duration_s": 2402,
+                "distance_km": 5.23,
+                "type": "trail_running",
+            },
+            {
+                "activity_id": "25263000001",
+                "name": None,
+                "start_time_local": "2026-12-02 06:00:00",
+                "duration_s": None,
+                "distance_km": None,
+                "type": None,
+            },
+        ],
+    }
+    assert fake.paths == [LIST_PATH]
+    assert fake.params[0]["startDate"] == fake.params[0]["endDate"] == "2026-12-02"
+
+
+def test_activities_of_a_day_without_activity(api, garmin):
+    garmin(httpx.Response(200, json=[]))
+    assert api.get(f"{LIST_URL}?date=2026-12-02", headers=AUTH).json() == {"date": "2026-12-02", "activities": []}
+
+
+@pytest.mark.parametrize("query", ["", "?date=", "?date=2026-13-01", "?date=02-12-2026", "?date=2026-12-02x"])
+def test_activities_invalid_date_is_400(api, garmin, query):
+    fake = garmin(httpx.Response(200, json=[]))
+    _assert_error(api.get(f"{LIST_URL}{query}", headers=AUTH), 400)
+    assert fake.paths == []
+
+
+def test_activities_garmin_error_is_502(api, garmin):
+    garmin(httpx.Response(200, json=[]), token_response=httpx.Response(500))
+    _assert_error(api.get(f"{LIST_URL}?date=2026-12-02", headers=AUTH), 502)
+
+
+def test_activities_requires_rest_key(api, garmin):
+    garmin(httpx.Response(200, json=[]))
+    assert api.get(f"{LIST_URL}?date=2026-12-02").status_code == 401

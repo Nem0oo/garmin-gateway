@@ -67,6 +67,10 @@ Les erreurs Garmin reviennent au client MCP comme erreurs d'outil (`isError`), a
 
 ## API REST (v1)
 
+### `GET /api/v1/activities?date=YYYY-MM-DD`
+
+Activités commencées ce jour-là (date locale Garmin), au plus 20 : `{"date", "activities": [{"activity_id", "name", "start_time_local", "duration_s", "distance_km", "type"}]}`. Champ absent chez Garmin : `null`. Date invalide : 400 ; erreur Garmin : 502.
+
 ### `GET /api/v1/activities/{activity_id}/series`
 
 `activity_id` : entier positif. Le service télécharge le fichier de l'activité (`/download-service/files/activity/{id}`, zip),
@@ -80,7 +84,10 @@ en extrait le FIT et renvoie :
     "timestamps": ["2026-11-02T07:01:12Z", "..."],
     "power_w": [212, null], "temperature_c": [14], "hr_bpm": [128], "speed_kmh": [10.3],
     "distance_km": [0.003], "altitude_m": [152.4], "cadence": [172]
-  }
+  },
+  "laps": [
+    {"start_time": "2026-11-02T07:01:12Z", "duration_s": 1800.0, "trigger": "manual", "intensity": "warmup", "wkt_step_index": 0}
+  ]
 }
 ```
 
@@ -88,6 +95,10 @@ en extrait le FIT et renvoie :
 - Valeur manquante dans un enregistrement → `null` à son index ; série absente de tout le fichier → `null` entier.
 - Horodatages ISO 8601 UTC en `Z`. `duration_seconds` = dernier − premier horodatage ; `total_distance_km` = dernière distance
   cumulée (2 décimales). `cadence` en pas/min. Arrondis détaillés dans `src/garmin_gateway/garmin/fit.py`.
+- `laps` : un élément par message `lap` du FIT, dans l'ordre du fichier ; `[]` si le fichier n'en a pas.
+  `duration_s` = `total_elapsed_time` (temps écoulé, pauses comprises) ; `trigger` = `lap_trigger` (`manual`, `distance`,
+  `time`, `session_end`…) ; `intensity` = `intensity` (`active`, `rest`, `warmup`, `cooldown`, `recovery`, `interval`…) ;
+  `wkt_step_index` = index de l'étape de la séance programmée. Champ absent ou valeur inconnue du profil FIT → `null`.
 - Exemple complet de réponse : `tests/fixtures/series_expected.json`.
 
 Erreurs (corps `{"error": "<message>"}`, jamais de secret) :
@@ -115,6 +126,8 @@ Erreurs (corps `{"error": "<message>"}`, jamais de secret) :
 | `MAX_FILE_BYTES` | `5242880` | Taille max du fichier renvoyé par `get_activity_file` (octets, avant base64) |
 | `MAX_FIT_BYTES` | `20971520` | Taille max du zip téléchargé par l'API REST (octets) |
 | `GARMIN_BASE_URL` | `https://personal.connectapi.garmin.com` | URL de l'API officielle |
+| `GARMIN_TOKEN_RELAY_URL` | vide | URL `https://` d'une web app Google Apps Script ([`apps-script/token-relay.txt`](apps-script/token-relay.txt)) qui demande le jeton à Garmin depuis les IP de Google ; vide : demande directe. Les autres appels vont toujours directement à Garmin |
+| `FIT_FALLBACK_DIR` | vide | Dossier de FIT bruts `<id>_ACTIVITY.fit` (format garmindb) lus par l'API REST quand Garmin échoue ; vide : pas de repli |
 
 ## Déploiement
 

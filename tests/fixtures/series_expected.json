@@ -503,5 +503,21 @@
       173.0,
       175.5
     ]
-  }
+  },
+  "laps": [
+    {
+      "start_time": "2026-11-02T07:01:12Z",
+      "duration_s": 30.0,
+      "trigger": "manual",
+      "intensity": "warmup",
+      "wkt_step_index": 0
+    },
+    {
+      "start_time": "2026-11-02T07:01:42Z",
+      "duration_s": 33.0,
+      "trigger": "session_end",
+      "intensity": "active",
+      "wkt_step_index": 1
+    }
+  ]
 }

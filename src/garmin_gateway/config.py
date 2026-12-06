@@ -31,6 +31,11 @@ DOMAIN = _required("DOMAIN")
 
 GARMIN_BASE_URL = os.environ.get("GARMIN_BASE_URL", "https://personal.connectapi.garmin.com").rstrip("/")
 TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token"
+# Web app (Google Apps Script, see apps-script/token-relay.txt) that calls the token endpoint from its
+# own IP and answers {"status": <int>, "body": "<text>"}. Empty: the token endpoint is called directly.
+GARMIN_TOKEN_RELAY_URL = os.environ.get("GARMIN_TOKEN_RELAY_URL", "").strip()
+if GARMIN_TOKEN_RELAY_URL and not GARMIN_TOKEN_RELAY_URL.startswith("https://"):
+    raise RuntimeError("GARMIN_TOKEN_RELAY_URL must start with https:// (it receives the personal API key)")
 
 PORT = int(os.environ.get("PORT", "8001"))
 HTTP_TIMEOUT = float(os.environ.get("HTTP_TIMEOUT", "30"))
@@ -38,6 +43,9 @@ HTTP_TIMEOUT = float(os.environ.get("HTTP_TIMEOUT", "30"))
 MAX_FILE_BYTES = int(os.environ.get("MAX_FILE_BYTES", str(5 * 1024 * 1024)))
 # Cap on the zipped activity file downloaded for the REST API (bytes).
 MAX_FIT_BYTES = int(os.environ.get("MAX_FIT_BYTES", str(20 * 1024 * 1024)))
+# Folder of raw FIT files named <activity_id>_ACTIVITY.fit (garmindb layout), read by the REST API
+# when Garmin fails. Empty: no fallback.
+FIT_FALLBACK_DIR = os.environ.get("FIT_FALLBACK_DIR", "").strip()
 
 # garminconnect token file used by the workout tools; it may not exist yet when the service starts.
 GARMIN_TOKEN_STORE = os.environ.get("GARMIN_TOKEN_STORE", "/data/garmin_tokens.json")

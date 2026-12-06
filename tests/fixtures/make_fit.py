@@ -6,8 +6,9 @@ Run from the repository root (inside Docker, see README):
 Outputs, all in tests/fixtures/ and committed:
 - activity_power.zip: 60 records with power, temperature, heart rate, enhanced speed/altitude,
   distance, cadence + fractional cadence; one record without power, one without heart rate,
-  and a 5 s pause, zipped like Garmin's download (one `<id>_ACTIVITY.fit` member).
-- activity_no_power.zip: 30 records with plain speed/altitude, no power, no fractional cadence.
+  and a 5 s pause, zipped like Garmin's download (one `<id>_ACTIVITY.fit` member); two `lap`
+  messages (manual warm-up lap, then the session-end lap), each written after its records.
+- activity_no_power.zip: 30 records with plain speed/altitude, no power, no fractional cadence, no lap.
 - series_expected.json: response of GET /api/v1/activities/21234567890/series for activity_power.zip.
 
 Encoding uses the official SDK's Encoder (garmin-fit-sdk, already a runtime dependency).
@@ -30,6 +31,15 @@ ZIP_DATE = (2026, 11, 2, 8, 0, 0)
 
 FILE_ID = Profile["mesg_num"]["FILE_ID"]
 RECORD = Profile["mesg_num"]["RECORD"]
+LAP = Profile["mesg_num"]["LAP"]
+
+
+def _power_laps() -> list[dict]:
+    """Laps of activity_power: `after` is the index of the last record the lap covers."""
+    return [
+        {"after": 29, "start": START, "elapsed_s": 30.0, "trigger": "manual", "intensity": "warmup", "step": 0},
+        {"after": 59, "start": START + dt.timedelta(seconds=30), "elapsed_s": 33.0, "trigger": "session_end", "intensity": "active", "step": 1},
+    ]
 
 
 def _power_records() -> list[dict]:
@@ -86,10 +96,11 @@ def _file_id() -> dict:
     }
 
 
-def _encode(records: list[dict], enhanced: bool) -> bytes:
+def _encode(records: list[dict], enhanced: bool, laps: list[dict] = ()) -> bytes:
     enc = Encoder()
     enc.write_mesg(_file_id())
-    for r in records:
+    laps_after = {lap["after"]: lap for lap in laps}
+    for i, r in enumerate(records):
         mesg = {
             "mesg_num": RECORD,
             "timestamp": r["t"],
@@ -108,6 +119,19 @@ def _encode(records: list[dict], enhanced: bool) -> bytes:
         if r.get("power") is not None:
             mesg["power"] = r["power"]
         enc.write_mesg(mesg)
+        lap = laps_after.get(i)
+        if lap is not None:
+            enc.write_mesg(
+                {
+                    "mesg_num": LAP,
+                    "timestamp": r["t"],
+                    "start_time": lap["start"],
+                    "total_elapsed_time": lap["elapsed_s"],
+                    "lap_trigger": lap["trigger"],
+                    "intensity": lap["intensity"],
+                    "wkt_step_index": lap["step"],
+                }
+            )
     return enc.close()
 
 
@@ -120,7 +144,7 @@ def _iso(t: dt.datetime) -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _expected(records: list[dict]) -> dict:
+def _expected(records: list[dict], laps: list[dict]) -> dict:
     """Contract rules applied to the raw values (rounding documented in garmin_gateway.garmin.fit)."""
     return {
         "activity_id": str(ACTIVITY_ID),
@@ -141,14 +165,24 @@ def _expected(records: list[dict]) -> dict:
             "altitude_m": [round(r["altitude_raw"] / 5 - 500, 1) for r in records],
             "cadence": [round((r["cadence"] + r["fractional_raw"] / 128) * 2, 1) for r in records],
         },
+        "laps": [
+            {
+                "start_time": _iso(lap["start"]),
+                "duration_s": lap["elapsed_s"],
+                "trigger": lap["trigger"],
+                "intensity": lap["intensity"],
+                "wkt_step_index": lap["step"],
+            }
+            for lap in laps
+        ],
     }
 
 
 def main() -> None:
-    power = _power_records()
-    _zip(_encode(power, enhanced=True), HERE / "activity_power.zip")
+    power, laps = _power_records(), _power_laps()
+    _zip(_encode(power, enhanced=True, laps=laps), HERE / "activity_power.zip")
     _zip(_encode(_no_power_records(), enhanced=False), HERE / "activity_no_power.zip")
-    (HERE / "series_expected.json").write_text(json.dumps(_expected(power), indent=2) + "\n")
+    (HERE / "series_expected.json").write_text(json.dumps(_expected(power, laps), indent=2) + "\n")
 
 
 if __name__ == "__main__":

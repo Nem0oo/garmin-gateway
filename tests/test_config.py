@@ -13,7 +13,7 @@ VALID_ENV = {
     "GARMIN_PERSONAL_API_KEY": "garmin-personal-key",
     "DOMAIN": "gw.example.com",
 }
-OPTIONAL = ["GARMIN_TOKEN_STORE", "MAX_FIT_BYTES", "MAX_FILE_BYTES", "PORT", "HTTP_TIMEOUT", "GARMIN_BASE_URL"]
+OPTIONAL = ["GARMIN_TOKEN_STORE", "GARMIN_TOKEN_RELAY_URL", "FIT_FALLBACK_DIR", "MAX_FIT_BYTES", "MAX_FILE_BYTES", "PORT", "HTTP_TIMEOUT", "GARMIN_BASE_URL"]
 
 
 @pytest.fixture
@@ -65,9 +65,25 @@ def test_defaults(load):
     assert cfg["MAX_FIT_BYTES"] == 20 * 1024 * 1024
     assert cfg["MAX_FILE_BYTES"] == 5 * 1024 * 1024
     assert cfg["PORT"] == 8001
+    assert cfg["FIT_FALLBACK_DIR"] == ""
+    assert cfg["GARMIN_TOKEN_RELAY_URL"] == ""
 
 
 def test_overrides(load):
     cfg = load(GARMIN_TOKEN_STORE="/tmp/tokens.json", MAX_FIT_BYTES="1234")
     assert cfg["GARMIN_TOKEN_STORE"] == "/tmp/tokens.json"
     assert cfg["MAX_FIT_BYTES"] == 1234
+
+
+def test_fit_fallback_dir_override(load):
+    assert load(FIT_FALLBACK_DIR="/fit")["FIT_FALLBACK_DIR"] == "/fit"
+
+
+def test_token_relay_url_override(load):
+    url = "https://script.google.com/macros/s/abc/exec"
+    assert load(GARMIN_TOKEN_RELAY_URL=url)["GARMIN_TOKEN_RELAY_URL"] == url
+
+
+def test_token_relay_url_must_be_https(load):
+    with pytest.raises(RuntimeError, match="GARMIN_TOKEN_RELAY_URL must start with https://"):
+        load(GARMIN_TOKEN_RELAY_URL="http://script.google.com/macros/s/abc/exec")

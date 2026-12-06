@@ -1,8 +1,13 @@
 """Decoding of Garmin activity files (zip -> FIT -> per-record series).
 
-Output shape (REST contract v1): {"summary": {...}, "series": {...}}, one value per FIT `record`
-message in file order. A value missing from a record is None at its index; a series missing from
-every record is None as a whole.
+Output shape (REST contract v1): {"summary": {...}, "series": {...}, "laps": [...]}, one value per
+FIT `record` message in file order. A value missing from a record is None at its index; a series
+missing from every record is None as a whole.
+
+`laps`: one entry per FIT `lap` message in file order, [] when the file has none:
+start_time (ISO UTC), duration_s (`total_elapsed_time`, 3 decimals), trigger (`lap_trigger`),
+intensity (`intensity`), wkt_step_index. Enum values are the SDK's profile names; a missing field,
+or an enum value unknown to the profile, is None.
 
 Units and rounding (well below the sensors' precision):
 - speed_kmh: m/s * 3.6, 2 decimals (`enhanced_speed`, else `speed`)
@@ -32,7 +37,15 @@ class FitTooLarge(FitError):
 
 
 def parse_activity_zip(data: bytes, max_unzipped_bytes: int = MAX_UNZIPPED_BYTES) -> dict[str, Any]:
-    return records_to_series(_decode_records(_extract_fit(data, max_unzipped_bytes)))
+    return parse_activity_fit(_extract_fit(data, max_unzipped_bytes))
+
+
+def parse_activity_fit(content: bytes) -> dict[str, Any]:
+    """Same output as parse_activity_zip, from the raw FIT bytes."""
+    messages = _decode(content)
+    result = records_to_series(messages.get("record_mesgs") or [])
+    result["laps"] = laps_to_list(messages.get("lap_mesgs") or [])
+    return result
 
 
 def _extract_fit(data: bytes, max_bytes: int) -> bytes:
@@ -55,7 +68,7 @@ def _extract_fit(data: bytes, max_bytes: int) -> bytes:
     return content
 
 
-def _decode_records(content: bytes) -> list[dict[str, Any]]:
+def _decode(content: bytes) -> dict[str, list[dict[str, Any]]]:
     # is_fit/check_integrity move the stream position, so decoding uses a fresh decoder.
     checker = Decoder(Stream.from_byte_array(bytearray(content)))
     if not checker.is_fit() or not checker.check_integrity():
@@ -63,7 +76,7 @@ def _decode_records(content: bytes) -> list[dict[str, Any]]:
     messages, errors = Decoder(Stream.from_byte_array(bytearray(content))).read()
     if errors:
         raise FitError("Activity FIT file could not be decoded")
-    return messages.get("record_mesgs") or []
+    return messages
 
 
 def _first(*names: str) -> Callable[[dict], Any]:
@@ -137,3 +150,28 @@ def records_to_series(records: list[dict[str, Any]]) -> dict[str, Any]:
         "total_distance_km": round(distances[-1] / 1000, 2) if distances else None,
     }
     return {"summary": summary, "series": series}
+
+
+def _enum_name(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def laps_to_list(laps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for lap in laps:
+        start = lap.get("start_time")
+        elapsed = lap.get("total_elapsed_time")
+        out.append(
+            {
+                "start_time": _iso(start) if isinstance(start, dt.datetime) else None,
+                "duration_s": round(float(elapsed), 3) if isinstance(elapsed, (int, float)) and not isinstance(elapsed, bool) else None,
+                "trigger": _enum_name(lap.get("lap_trigger")),
+                "intensity": _enum_name(lap.get("intensity")),
+                "wkt_step_index": _int(lap.get("wkt_step_index")),
+            }
+        )
+    return out

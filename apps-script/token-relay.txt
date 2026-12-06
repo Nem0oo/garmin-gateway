@@ -1,0 +1,26 @@
+// Token relay for garmin-gateway (GARMIN_TOKEN_RELAY_URL): calls the Garmin Personal API token
+// endpoint from Google's IPs and answers its response as is: {"status": <int>, "body": "<text>"}.
+// The personal API key comes in the request body ({"api_key": "..."}) and is never stored here.
+// Deploy: Deploy > New deployment > Web app, "Execute as: Me", "Who has access: Anyone".
+const TOKEN_URL = 'https://personal.connectapi.garmin.com/personalapitoken-service/personal-api/personal-api-key/token';
+
+function doPost(e) {
+  let apiKey = null;
+  try {
+    apiKey = JSON.parse(e.postData.contents).api_key;
+  } catch (err) {
+    apiKey = null;
+  }
+  if (typeof apiKey !== 'string' || !apiKey) return answer({ error: 'api_key missing' });
+  const resp = UrlFetchApp.fetch(TOKEN_URL, {
+    method: 'post',
+    headers: { Authorization: 'ApiKey ' + apiKey },
+    muteHttpExceptions: true,
+    followRedirects: false,
+  });
+  return answer({ status: resp.getResponseCode(), body: resp.getContentText() });
+}
+
+function answer(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}

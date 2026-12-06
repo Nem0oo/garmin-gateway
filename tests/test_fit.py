@@ -38,7 +38,20 @@ def _fit_without_records() -> bytes:
 def test_power_fixture_matches_reference_response():
     expected = json.loads(_fixture("series_expected.json"))
     result = fit.parse_activity_zip(_fixture("activity_power.zip"))
-    assert result == {"summary": expected["summary"], "series": expected["series"]}
+    assert result == {"summary": expected["summary"], "series": expected["series"], "laps": expected["laps"]}
+
+
+def test_power_fixture_laps_in_file_order():
+    laps = fit.parse_activity_zip(_fixture("activity_power.zip"))["laps"]
+    assert laps == [
+        {"start_time": "2026-11-02T07:01:12Z", "duration_s": 30.0, "trigger": "manual", "intensity": "warmup", "wkt_step_index": 0},
+        {"start_time": "2026-11-02T07:01:42Z", "duration_s": 33.0, "trigger": "session_end", "intensity": "active", "wkt_step_index": 1},
+    ]
+
+
+def test_file_without_laps_gives_empty_list():
+    result = fit.parse_activity_zip(_fixture("activity_no_power.zip"))
+    assert result["laps"] == []
 
 
 def test_every_series_has_one_value_per_record():
@@ -138,6 +151,36 @@ def test_records_without_timestamp_are_skipped():
 def test_no_record_is_an_error():
     with pytest.raises(fit.FitError, match="no records"):
         fit.records_to_series([{"power": 1}])
+
+
+# --- Lap conversion ---------------------------------------------------------------------
+
+
+def test_lap_fields_and_units():
+    laps = fit.laps_to_list([
+        {"start_time": T0, "total_elapsed_time": 1234.5678, "lap_trigger": "distance", "intensity": "interval", "wkt_step_index": 3},
+    ])
+    assert laps == [{"start_time": "2026-11-02T07:01:12Z", "duration_s": 1234.568, "trigger": "distance", "intensity": "interval", "wkt_step_index": 3}]
+
+
+def test_lap_missing_fields_are_null():
+    laps = fit.laps_to_list([{"start_time": T0}, {}])
+    assert laps == [
+        {"start_time": "2026-11-02T07:01:12Z", "duration_s": None, "trigger": None, "intensity": None, "wkt_step_index": None},
+        {"start_time": None, "duration_s": None, "trigger": None, "intensity": None, "wkt_step_index": None},
+    ]
+
+
+def test_lap_unknown_enum_value_is_null():
+    # The SDK gives the raw integer when a value is not in its profile.
+    laps = fit.laps_to_list([{"start_time": T0, "lap_trigger": 250, "intensity": 99, "wkt_step_index": True}])
+    assert laps[0]["trigger"] is None and laps[0]["intensity"] is None and laps[0]["wkt_step_index"] is None
+
+
+def test_lap_start_time_is_utc_with_z():
+    paris = dt.timezone(dt.timedelta(hours=1))
+    laps = fit.laps_to_list([{"start_time": dt.datetime(2026, 11, 2, 8, 1, 12, tzinfo=paris)}])
+    assert laps[0]["start_time"] == "2026-11-02T07:01:12Z"
 
 
 # --- Invalid files ----------------------------------------------------------------------

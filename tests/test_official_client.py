@@ -279,3 +279,88 @@ async def test_dedicated_errors_are_garmin_errors():
     # Callers that only know GarminError (MCP tools) keep handling them unchanged.
     assert issubclass(official.GarminNotFound, GarminError)
     assert issubclass(official.GarminFileTooLarge, GarminError)
+
+
+# --- Token through the relay (Google Apps Script) ----------------------------------
+
+RELAY = "https://script.google.com/macros/s/abc/exec"
+
+
+class FakeRelay:
+    """Apps Script web app: POST answered by a 302 to the output URL, as Google does."""
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.posts: list[dict] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and str(request.url) == RELAY:
+            self.posts.append(json.loads(request.content))
+            return httpx.Response(302, headers={"location": "https://script.googleusercontent.com/macros/echo?id=1"})
+        assert request.method == "GET" and request.url.host == "script.googleusercontent.com"
+        return self.answer(len(self.posts)) if callable(self.answer) else self.answer
+
+
+def relay_client(monkeypatch, answer, fake=None):
+    monkeypatch.setattr(official, "GARMIN_TOKEN_RELAY_URL", RELAY)
+    fake = fake or FakeGarmin(token_response=lambda n: pytest.fail("token endpoint called directly"))
+    c = make_client(fake)
+    relay = FakeRelay(answer)
+    c._relay_http = httpx.AsyncClient(transport=httpx.MockTransport(relay), follow_redirects=True)
+    return c, fake, relay
+
+
+async def test_relay_token_then_direct_api_call(monkeypatch):
+    body = json.dumps({"access_token": "via-relay", "expires_in": 3600})
+    c, fake, relay = relay_client(monkeypatch, httpx.Response(200, json={"status": 200, "body": body}))
+    assert await c.get_json("/x") == {"ok": True}
+    assert relay.posts == [{"api_key": "garmin-personal-key"}]
+    assert fake.token_calls == 0
+    assert fake.requests[0].headers["authorization"] == "Bearer via-relay"
+
+
+async def test_relay_raw_token_body(monkeypatch):
+    c, fake, _ = relay_client(monkeypatch, httpx.Response(200, json={"status": 200, "body": " raw-token\n"}))
+    await c.get_json("/x")
+    assert fake.requests[0].headers["authorization"] == "Bearer raw-token"
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_relay_rejected_personal_key(monkeypatch, status):
+    c, _, _ = relay_client(monkeypatch, httpx.Response(200, json={"status": status, "body": ""}))
+    with pytest.raises(GarminError, match="rejected the personal API key"):
+        await c.get_json("/x")
+
+
+async def test_relay_garmin_error_hides_secret(monkeypatch):
+    c, _, _ = relay_client(monkeypatch, httpx.Response(200, json={"status": 500, "body": "garmin-personal-key"}))
+    with pytest.raises(GarminError) as exc:
+        await c.get_json("/x")
+    assert "HTTP 500" in str(exc.value) and "relay" in str(exc.value)
+    assert "garmin-personal-key" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(200, text="<html>Google sign-in</html>"),
+        httpx.Response(200, json={"error": "Exception: garmin-personal-key"}),
+        httpx.Response(200, json={"status": "200", "body": "tok"}),
+        httpx.Response(500, text="garmin-personal-key"),
+    ],
+)
+async def test_relay_invalid_answer(monkeypatch, answer):
+    c, _, _ = relay_client(monkeypatch, answer)
+    with pytest.raises(GarminError, match="Token relay returned an invalid response") as exc:
+        await c.get_json("/x")
+    assert "garmin-personal-key" not in str(exc.value)
+
+
+async def test_relay_unreachable(monkeypatch):
+    def boom(request):
+        raise httpx.ConnectError("refused")
+
+    c, _, _ = relay_client(monkeypatch, None)
+    c._relay_http = httpx.AsyncClient(transport=httpx.MockTransport(boom), follow_redirects=True)
+    with pytest.raises(GarminError, match="Token relay unreachable: ConnectError"):
+        await c.get_json("/x")
