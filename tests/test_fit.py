@@ -10,7 +10,7 @@ from garmin_fit_sdk import Encoder, Profile
 from garmin_gateway.garmin import fit
 
 FIXTURES = Path(__file__).parent / "fixtures"
-SERIES_KEYS = {"timestamps", "power_w", "temperature_c", "hr_bpm", "speed_kmh", "distance_km", "altitude_m", "cadence"}
+SERIES_KEYS = {"timestamps", "power_w", "temperature_c", "hr_bpm", "speed_kmh", "distance_km", "altitude_m", "cadence", "ground_contact_ms"}
 T0 = dt.datetime(2026, 11, 2, 7, 1, 12, tzinfo=dt.timezone.utc)
 
 
@@ -65,14 +65,22 @@ def test_missing_value_in_a_record_is_null_in_place():
     series = fit.parse_activity_zip(_fixture("activity_power.zip"))["series"]
     assert series["power_w"][3] is None and series["power_w"][2] == 206
     assert series["hr_bpm"][7] is None and series["hr_bpm"][8] == 128
+    assert series["ground_contact_ms"][11] is None and series["ground_contact_ms"][12] == 271.2
+
+
+def test_ground_contact_is_stance_time_in_ms():
+    series = fit.parse_activity_zip(_fixture("activity_power.zip"))["series"]
+    assert series["ground_contact_ms"][0] == 270.0
+    assert series["ground_contact_ms"][5] == 270.5  # FIT resolution 0.1 ms
 
 
 def test_series_absent_from_file_is_null_not_a_list():
     result = fit.parse_activity_zip(_fixture("activity_no_power.zip"))
     series = result["series"]
     assert series["power_w"] is None
+    assert series["ground_contact_ms"] is None
     assert len(series["timestamps"]) == 30
-    assert all(len(v) == 30 for k, v in series.items() if k != "power_w")
+    assert all(len(v) == 30 for k, v in series.items() if k not in ("power_w", "ground_contact_ms"))
     assert series["temperature_c"] == [9] * 30
     assert series["cadence"] == [176] * 30  # 88 cycles/min, no fractional cadence
 
@@ -98,7 +106,7 @@ def _rec(seconds: int, **fields) -> dict:
 def test_units_and_rounding():
     records = [
         _rec(0, enhanced_speed=2.8613, enhanced_altitude=152.44, distance=1234.5678, cadence=85,
-             fractional_cadence=0.5, power=212, temperature=14, heart_rate=128),
+             fractional_cadence=0.5, power=212, temperature=14, heart_rate=128, stance_time=271.3),
     ]
     series = fit.records_to_series(records)["series"]
     assert series["speed_kmh"] == [10.3]  # 2.8613 m/s * 3.6 = 10.30068
@@ -108,6 +116,22 @@ def test_units_and_rounding():
     assert series["power_w"] == [212]
     assert series["temperature_c"] == [14]
     assert series["hr_bpm"] == [128]
+    assert series["ground_contact_ms"] == [271.3]
+
+
+def test_ground_contact_float_noise_is_rounded_to_resolution():
+    series = fit.records_to_series([_rec(0, stance_time=268.70000000000005), _rec(1, stance_time=262)])["series"]
+    assert series["ground_contact_ms"] == [268.7, 262]
+
+
+def test_record_without_stance_time_is_null_in_place():
+    series = fit.records_to_series([_rec(0, stance_time=250.0), _rec(1), _rec(2, stance_time=251.0)])["series"]
+    assert series["ground_contact_ms"] == [250.0, None, 251.0]
+
+
+def test_no_stance_time_at_all_gives_null_series():
+    series = fit.records_to_series([_rec(0, heart_rate=120), _rec(1, heart_rate=121)])["series"]
+    assert series["ground_contact_ms"] is None
 
 
 def test_plain_speed_and_altitude_are_used_without_enhanced_fields():

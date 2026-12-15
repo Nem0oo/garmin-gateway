@@ -5,15 +5,16 @@ Run from the repository root (inside Docker, see README):
 
 Outputs, all in tests/fixtures/ and committed:
 - activity_power.zip: 60 records with power, temperature, heart rate, enhanced speed/altitude,
-  distance, cadence + fractional cadence; one record without power, one without heart rate,
-  and a 5 s pause, zipped like Garmin's download (one `<id>_ACTIVITY.fit` member); two `lap`
+  distance, cadence + fractional cadence, stance time; one record without power, one without
+  heart rate, one without stance time, and a 5 s pause, zipped like Garmin's download (one `<id>_ACTIVITY.fit` member); two `lap`
   messages (manual warm-up lap, then the session-end lap), each written after its records.
-- activity_no_power.zip: 30 records with plain speed/altitude, no power, no fractional cadence, no lap.
+- activity_no_power.zip: 30 records with plain speed/altitude, no power, no fractional cadence, no
+  stance time, no lap.
 - series_expected.json: response of GET /api/v1/activities/21234567890/series for activity_power.zip.
 
 Encoding uses the official SDK's Encoder (garmin-fit-sdk, already a runtime dependency).
 Every value is chosen on the FIT field's resolution (speed in mm/s, distance in cm, altitude in
-0.2 m steps, fractional cadence in 1/128), and the expected JSON is computed here from those raw
+0.2 m steps, fractional cadence in 1/128, stance time in 0.1 ms), and the expected JSON is computed here from those raw
 values, independently of garmin_gateway.garmin.fit.
 """
 import datetime as dt
@@ -61,6 +62,7 @@ def _power_records() -> list[dict]:
                 "fractional_raw": (i % 4) * 32,  # 0, 0.25, 0.5, 0.75 cycle
                 "power": None if i == 3 else 200 + 3 * (i % 10),
                 "temperature": 14 + i // 30,
+                "stance_raw": None if i == 11 else 2700 + i,  # 0.1 ms: 270.0 ms, then +0.1 ms per record
             }
         )
     return recs
@@ -118,6 +120,8 @@ def _encode(records: list[dict], enhanced: bool, laps: list[dict] = ()) -> bytes
             mesg["heart_rate"] = r["hr"]
         if r.get("power") is not None:
             mesg["power"] = r["power"]
+        if r.get("stance_raw") is not None:
+            mesg["stance_time"] = r["stance_raw"] / 10
         enc.write_mesg(mesg)
         lap = laps_after.get(i)
         if lap is not None:
@@ -164,6 +168,7 @@ def _expected(records: list[dict], laps: list[dict]) -> dict:
             "distance_km": [round(r["distance_cm"] / 100 / 1000, 3) for r in records],
             "altitude_m": [round(r["altitude_raw"] / 5 - 500, 1) for r in records],
             "cadence": [round((r["cadence"] + r["fractional_raw"] / 128) * 2, 1) for r in records],
+            "ground_contact_ms": [None if r["stance_raw"] is None else round(r["stance_raw"] / 10, 1) for r in records],
         },
         "laps": [
             {

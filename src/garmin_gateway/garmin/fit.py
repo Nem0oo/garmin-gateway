@@ -15,6 +15,7 @@ Units and rounding (well below the sensors' precision):
 - altitude_m: 1 decimal (`enhanced_altitude`, else `altitude`)
 - cadence: steps/min = (cadence + fractional_cadence) * 2, 1 decimal (FIT stores cycles/min)
 - power_w, hr_bpm, temperature_c: integers as recorded
+- ground_contact_ms: `stance_time` (ground contact time, ms), 1 decimal (FIT resolution 0.1 ms)
 - summary.total_distance_km: last known cumulative distance, 2 decimals
 """
 import datetime as dt
@@ -120,6 +121,7 @@ _SERIES: dict[str, Callable[[dict], Any]] = {
     "distance_km": _number(_first("distance"), 1 / 1000, 3),
     "altitude_m": _number(_first("enhanced_altitude", "altitude"), 1, 1),
     "cadence": _cadence,
+    "ground_contact_ms": _number(_first("stance_time"), 1, 1),
 }
 
 

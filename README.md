@@ -83,7 +83,7 @@ en extrait le FIT et renvoie :
   "series": {
     "timestamps": ["2026-11-02T07:01:12Z", "..."],
     "power_w": [212, null], "temperature_c": [14], "hr_bpm": [128], "speed_kmh": [10.3],
-    "distance_km": [0.003], "altitude_m": [152.4], "cadence": [172]
+    "distance_km": [0.003], "altitude_m": [152.4], "cadence": [172], "ground_contact_ms": [271.3]
   },
   "laps": [
     {"start_time": "2026-11-02T07:01:12Z", "duration_s": 1800.0, "trigger": "manual", "intensity": "warmup", "wkt_step_index": 0}
@@ -94,7 +94,8 @@ en extrait le FIT et renvoie :
 - Une valeur par enregistrement `record` du FIT, dans l'ordre ; toutes les séries ont la longueur de `timestamps`.
 - Valeur manquante dans un enregistrement → `null` à son index ; série absente de tout le fichier → `null` entier.
 - Horodatages ISO 8601 UTC en `Z`. `duration_seconds` = dernier − premier horodatage ; `total_distance_km` = dernière distance
-  cumulée (2 décimales). `cadence` en pas/min. Arrondis détaillés dans `src/garmin_gateway/garmin/fit.py`.
+  cumulée (2 décimales). `cadence` en pas/min. `ground_contact_ms` : temps de contact au sol (`stance_time` du FIT) en ms,
+  1 décimale ; `null` entier sans capteur de dynamique de course. Arrondis détaillés dans `src/garmin_gateway/garmin/fit.py`.
 - `laps` : un élément par message `lap` du FIT, dans l'ordre du fichier ; `[]` si le fichier n'en a pas.
   `duration_s` = `total_elapsed_time` (temps écoulé, pauses comprises) ; `trigger` = `lap_trigger` (`manual`, `distance`,
   `time`, `session_end`…) ; `intensity` = `intensity` (`active`, `rest`, `warmup`, `cooldown`, `recovery`, `interval`…) ;
