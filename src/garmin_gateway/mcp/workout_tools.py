@@ -385,6 +385,30 @@ async def move_scheduled_workout(scheduled_id: int, new_date: str) -> dict:
     return await unofficial.client.call(move)
 
 
+async def unschedule_workout(scheduled_id: int) -> dict:
+    """
+    Remove a scheduled workout from the Garmin Connect calendar. The saved workout itself is kept
+    (it stays in list_workouts and can be scheduled again).
+    Args:
+        scheduled_id: ID of the calendar entry as returned by get_scheduled_workouts (not the workout id)
+    Returns:
+        dict with scheduled_id, workout_id and date of the removed calendar entry
+    """
+
+    def unschedule(garmin) -> dict:
+        # Looked up first: an unknown entry fails here and nothing is removed.
+        scheduled = garmin.get_scheduled_workout_by_id(scheduled_id)
+        garmin.unschedule_workout(scheduled_id)
+        return {
+            "scheduled_id": scheduled_id,
+            "workout_id": scheduled.get("workoutId"),
+            "date": scheduled.get("date"),
+            "unscheduled": True,
+        }
+
+    return await unofficial.client.call(unschedule)
+
+
 async def get_scheduled_workouts(year: int, month: int) -> dict:
     """
     Get workouts scheduled on the Garmin Connect calendar for a given month.
@@ -403,6 +427,7 @@ _TOOLS = (
     get_workout,
     schedule_existing_workout,
     move_scheduled_workout,
+    unschedule_workout,
     get_scheduled_workouts,
 )
 

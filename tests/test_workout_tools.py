@@ -21,6 +21,7 @@ WORKOUT_TOOLS = {
     "get_workout",
     "schedule_existing_workout",
     "move_scheduled_workout",
+    "unschedule_workout",
     "get_scheduled_workouts",
 }
 
@@ -145,6 +146,28 @@ async def test_move_scheduled_workout_without_workout_id_keeps_the_calendar_entr
 
 
 @pytest.mark.anyio
+async def test_unschedule_workout_removes_the_calendar_entry_and_keeps_the_saved_workout(fake_garmin):
+    result = await call("unschedule_workout", scheduled_id=9)
+    assert result == {"scheduled_id": 9, "workout_id": 77, "date": "2026-11-05", "unscheduled": True}
+    assert fake_garmin.instances[0].calls == [
+        ("get_scheduled_workout_by_id", 9),
+        ("unschedule_workout", 9),
+    ]
+
+
+@pytest.mark.anyio
+async def test_unschedule_workout_unknown_entry_unschedules_nothing(fake_garmin, monkeypatch):
+    def missing(self, scheduled_id):
+        self._record("get_scheduled_workout_by_id", scheduled_id)
+        raise RuntimeError("404")
+
+    monkeypatch.setattr(fake_garmin, "get_scheduled_workout_by_id", missing)
+    with pytest.raises(ToolError):
+        await call("unschedule_workout", scheduled_id=9)
+    assert fake_garmin.instances[0].calls == [("get_scheduled_workout_by_id", 9)]
+
+
+@pytest.mark.anyio
 async def test_get_scheduled_workouts(fake_garmin):
     result = await call("get_scheduled_workouts", year=2026, month=11)
     assert result == {"calendarItems": [{"id": 9, "date": "2026-11-05"}]}
@@ -184,7 +207,7 @@ def _rpc_result(response):
 async def test_workout_tools_are_registered():
     tools = {t.name for t in await server.mcp.list_tools()}
     assert WORKOUT_TOOLS <= tools
-    assert len(tools) == 33
+    assert len(tools) == 34
 
 
 @pytest.mark.anyio
@@ -197,7 +220,7 @@ async def test_push_workout_schema_keeps_step_models():
 def test_mcp_lists_read_and_write_tools(http):
     r = http.post("/mcp", headers=MCP_HEADERS, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     names = {t["name"] for t in _rpc_result(r)["tools"]}
-    assert len(names) == 33
+    assert len(names) == 34
     assert WORKOUT_TOOLS <= names
 
 

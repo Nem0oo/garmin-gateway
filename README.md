@@ -57,8 +57,10 @@ Service unique d'accès aux données Garmin d'un compte, avec deux portes :
 
 `get_activity_file` renvoie le fichier d'origine (zip contenant le FIT) en base64, dans la limite de `MAX_FILE_BYTES`.
 
-**Écriture des séances** (Garmin Connect, 6 outils) : `push_workout` (crée une séance de course et la planifie à une date),
-`list_workouts`, `get_workout`, `schedule_existing_workout`, `move_scheduled_workout`, `get_scheduled_workouts`.
+**Écriture des séances** (Garmin Connect, 7 outils) : `push_workout` (crée une séance de course et la planifie à une date),
+`list_workouts`, `get_workout`, `schedule_existing_workout`, `move_scheduled_workout`, `unschedule_workout` (retire une
+séance du calendrier, par l'id de l'entrée donné par `get_scheduled_workouts` ; la séance enregistrée est gardée),
+`get_scheduled_workouts`.
 
 **`server_health`** : `{"status": "ok", "write_tokens": true|false}` — indique si le fichier de tokens d'écriture est présent,
 sans appeler Garmin.

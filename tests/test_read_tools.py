@@ -17,7 +17,7 @@ READ_TOOLS = {
 }
 WRITE_TOOLS = {
     "push_workout", "list_workouts", "get_workout",
-    "schedule_existing_workout", "move_scheduled_workout", "get_scheduled_workouts",
+    "schedule_existing_workout", "move_scheduled_workout", "unschedule_workout", "get_scheduled_workouts",
 }
 ALL_TOOLS = READ_TOOLS | WRITE_TOOLS | {"server_health"}
 
@@ -94,7 +94,7 @@ async def call(name, **args):
 @pytest.mark.anyio
 async def test_all_tools_are_registered():
     tools = [t.name for t in await server.mcp.list_tools()]
-    assert len(tools) == 33
+    assert len(tools) == 34
     assert set(tools) == ALL_TOOLS
 
 
@@ -193,7 +193,7 @@ def test_mcp_lists_tools_with_key(http):
     r = http.post("/mcp", headers={**MCP_HEADERS, "Authorization": f"Bearer {API_KEY}"}, json=LIST_TOOLS)
     assert r.status_code == 200
     names = [t["name"] for t in _rpc_result(r)["tools"]]
-    assert len(names) == 33
+    assert len(names) == 34
     assert set(names) == ALL_TOOLS
 
 

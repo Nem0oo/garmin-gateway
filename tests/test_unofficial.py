@@ -151,7 +151,7 @@ def test_startup_does_not_import_garminconnect():
         "import garmin_gateway.app\n"
         "from garmin_gateway.mcp import server\n"
         "names = {t.name for t in asyncio.run(server.mcp.list_tools())}\n"
-        "assert len(names) == 33, len(names)\n"
+        "assert len(names) == 34, len(names)\n"
         "assert 'garminconnect' not in sys.modules\n"
     )
     assert r.returncode == 0, r.stderr

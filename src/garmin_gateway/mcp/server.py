@@ -11,8 +11,9 @@ mcp = FastMCP(
     instructions=(
         "Garmin data of the user. Activity, health and wellness data are read through the official "
         "Garmin Personal API. Running workouts are written through Garmin Connect: push_workout creates "
-        "and schedules one; list_workouts, get_workout, schedule_existing_workout, move_scheduled_workout "
-        "and get_scheduled_workouts manage the saved workouts and the calendar. server_health tells whether "
+        "and schedules one; list_workouts, get_workout, schedule_existing_workout, move_scheduled_workout, "
+        "unschedule_workout and get_scheduled_workouts manage the saved workouts and the calendar "
+        "(unschedule_workout removes a calendar entry and keeps the saved workout). server_health tells whether "
         "the Garmin Connect tokens are present; if a workout tool reports missing or rejected tokens, the "
         "owner must run `python -m garmin_gateway.login` in the container. "
         "Dates are YYYY-MM-DD. Prefer date-range tools over many single-day calls."
