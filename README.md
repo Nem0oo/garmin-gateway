@@ -73,6 +73,10 @@ Les erreurs Garmin reviennent au client MCP comme erreurs d'outil (`isError`), a
 
 Activités commencées ce jour-là (date locale Garmin), au plus 20 : `{"date", "activities": [{"activity_id", "name", "start_time_local", "duration_s", "distance_km", "type"}]}`. Champ absent chez Garmin : `null`. Date invalide : 400 ; erreur Garmin : 502.
 
+### `GET /api/v1/wellness?date=YYYY-MM-DD`
+
+Marqueurs de forme du jour, lus via l'API officielle (VFC, résumé du jour, sommeil) : `{"date", "hrv": {"last_night_avg_ms", "weekly_avg_ms", "status", "balanced_low_ms", "balanced_upper_ms"}, "resting_hr": {"bpm", "last_7_days_avg_bpm"}, "body_battery": {"at_wake", "highest", "lowest", "activities": [{"activity_id", "impact"}]}, "stress": {"average"}, "sleep": {"score", "duration_s", "deep_s", "light_s", "rem_s", "awake_s"}}`. VFC et sommeil : nuit qui finit ce jour-là. Section sans donnée chez Garmin : `null`. Date invalide : 400 ; erreur Garmin : 502.
+
 ### `GET /api/v1/activities/{activity_id}/series`
 
 `activity_id` : entier positif. Le service télécharge le fichier de l'activité (`/download-service/files/activity/{id}`, zip),

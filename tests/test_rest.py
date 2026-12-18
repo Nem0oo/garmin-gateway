@@ -21,10 +21,16 @@ AUTH = {"Authorization": f"Bearer {REST_KEY}"}
 
 
 class FakeGarmin:
-    """httpx transport standing in for Garmin: token endpoint + one scripted file response."""
+    """httpx transport standing in for Garmin: token endpoint + one scripted response, or one per path (`by_path`)."""
 
-    def __init__(self, response: httpx.Response, token_response: httpx.Response | None = None):
+    def __init__(
+        self,
+        response: httpx.Response,
+        token_response: httpx.Response | None = None,
+        by_path: dict[str, httpx.Response] | None = None,
+    ):
         self.response = response
+        self.by_path = by_path or {}
         self.token_response = token_response or httpx.Response(200, json={"access_token": "tok", "expires_in": 3600})
         self.paths: list[str] = []
         self.params: list[dict[str, str]] = []
@@ -34,7 +40,7 @@ class FakeGarmin:
             return self.token_response
         self.paths.append(request.url.path)
         self.params.append(dict(request.url.params))
-        return self.response
+        return self.by_path.get(request.url.path, self.response)
 
 
 @pytest.fixture
@@ -301,3 +307,108 @@ def test_activities_garmin_error_is_502(api, garmin):
 def test_activities_requires_rest_key(api, garmin):
     garmin(httpx.Response(200, json=[]))
     assert api.get(f"{LIST_URL}?date=2026-12-02").status_code == 401
+
+
+# --- Wellness of a day -----------------------------------------------------------------------
+
+WELLNESS_URL = "/api/v1/wellness"
+HRV_PATH = "/hrv-service/hrv/2026-12-13"
+DAILY_PATH = "/usersummary-service/usersummary/daily"
+SLEEP_PATH = "/sleep-service/sleep/dailySleep"
+GARMIN_HRV = {
+    "hrvSummary": {
+        "calendarDate": "2026-12-13",
+        "weeklyAvg": 56,
+        "lastNightAvg": 57,
+        "lastNight5MinHigh": 78,
+        "baseline": {"lowUpper": 47, "balancedLow": 53, "balancedUpper": 83, "markerValue": 0.3},
+        "status": "BALANCED",
+    },
+    "hrvReadings": [{"hrvValue": 33, "readingTimeLocal": "2026-12-13T01:56:06.0"}],
+}
+GARMIN_DAILY = {
+    "calendarDate": "2026-12-13",
+    "restingHeartRate": 48,
+    "lastSevenDaysAvgRestingHeartRate": 50,
+    "averageStressLevel": 40,
+    "bodyBatteryAtWakeTime": 61,
+    "bodyBatteryHighestValue": 61,
+    "bodyBatteryLowestValue": 5,
+    "bodyBatteryActivityEventList": [
+        {"eventType": "SLEEP", "bodyBatteryImpact": 55, "activityId": None},
+        {"eventType": "ACTIVITY", "bodyBatteryImpact": -18, "activityId": 25378304428, "activityName": "EF"},
+    ],
+}
+GARMIN_SLEEP = {
+    "calendarDate": "2026-12-13",
+    "sleepTimeSeconds": 20580,
+    "deepSleepSeconds": 5220,
+    "lightSleepSeconds": 11400,
+    "remSleepSeconds": 3960,
+    "awakeSleepSeconds": 0,
+    "sleepScores": {"overall": {"value": 81, "qualifierKey": "GOOD"}},
+}
+
+
+def _wellness_garmin(garmin, **overrides):
+    by_path = {
+        HRV_PATH: httpx.Response(200, json=GARMIN_HRV),
+        DAILY_PATH: httpx.Response(200, json=GARMIN_DAILY),
+        SLEEP_PATH: httpx.Response(200, json=GARMIN_SLEEP),
+        **overrides,
+    }
+    return garmin(httpx.Response(500), by_path=by_path)
+
+
+def test_wellness_of_a_day(api, garmin):
+    fake = _wellness_garmin(garmin)
+    r = api.get(f"{WELLNESS_URL}?date=2026-12-13", headers=AUTH)
+    assert r.status_code == 200
+    assert r.json() == {
+        "date": "2026-12-13",
+        "hrv": {"last_night_avg_ms": 57, "weekly_avg_ms": 56, "status": "BALANCED", "balanced_low_ms": 53, "balanced_upper_ms": 83},
+        "resting_hr": {"bpm": 48, "last_7_days_avg_bpm": 50},
+        "body_battery": {"at_wake": 61, "highest": 61, "lowest": 5, "activities": [{"activity_id": "25378304428", "impact": -18}]},
+        "stress": {"average": 40},
+        "sleep": {"score": 81, "duration_s": 20580, "deep_s": 5220, "light_s": 11400, "rem_s": 3960, "awake_s": 0},
+    }
+    assert sorted(fake.paths) == sorted([HRV_PATH, DAILY_PATH, SLEEP_PATH])
+    assert fake.params[fake.paths.index(DAILY_PATH)] == {"calendarDate": "2026-12-13"}
+    assert fake.params[fake.paths.index(SLEEP_PATH)] == {"date": "2026-12-13"}
+
+
+def test_wellness_missing_data_gives_null_sections(api, garmin):
+    # 404 (nothing recorded), empty body, and Garmin's negative "no value" stress.
+    _wellness_garmin(
+        garmin,
+        **{
+            HRV_PATH: httpx.Response(404),
+            SLEEP_PATH: httpx.Response(204),
+            DAILY_PATH: httpx.Response(200, json={"calendarDate": "2026-12-13", "averageStressLevel": -1}),
+        },
+    )
+    r = api.get(f"{WELLNESS_URL}?date=2026-12-13", headers=AUTH)
+    assert r.status_code == 200
+    assert r.json() == {"date": "2026-12-13", "hrv": None, "resting_hr": None, "body_battery": None, "stress": None, "sleep": None}
+
+
+@pytest.mark.parametrize("query", ["", "?date=", "?date=2026-13-01", "?date=13-12-2026"])
+def test_wellness_invalid_date_is_400(api, garmin, query):
+    fake = _wellness_garmin(garmin)
+    _assert_error(api.get(f"{WELLNESS_URL}{query}", headers=AUTH), 400)
+    assert fake.paths == []
+
+
+def test_wellness_garmin_error_is_502(api, garmin):
+    _wellness_garmin(garmin, **{DAILY_PATH: httpx.Response(500)})
+    _assert_error(api.get(f"{WELLNESS_URL}?date=2026-12-13", headers=AUTH), 502)
+
+
+def test_wellness_requires_rest_key(api, garmin):
+    _wellness_garmin(garmin)
+    assert api.get(f"{WELLNESS_URL}?date=2026-12-13").status_code == 401
+
+
+def test_wellness_only_get(api, garmin):
+    _wellness_garmin(garmin)
+    assert api.post(f"{WELLNESS_URL}?date=2026-12-13", headers=AUTH).status_code == 405
